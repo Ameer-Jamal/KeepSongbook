@@ -1,0 +1,25 @@
+/* Show Keep's own editor in the top layer without moving its DOM nodes. */
+[data-songbook-editor]:popover-open {
+  position: fixed !important;
+  inset: 0 !important;
+  margin: 0 !important;
+  width: 100vw !important;
+  height: 100dvh !important;
+  max-width: none !important;
+  max-height: none !important;
+  box-sizing: border-box !important;
+  border: none !important;
+  padding: 76px max(5vw, calc(50vw - 480px)) 40vh !important;
+  overflow: auto !important;
+  overscroll-behavior: contain;
+  background: #121519 !important;
+  color: #f5f3ed !important;
+  caret-color: #ffd07a !important;
+  font: 22px/1.45 system-ui !important;
+  scroll-padding-top: 82px;
+}
+[data-songbook-editor]:popover-open * {
+  color: inherit !important;
+  font-size: inherit !important;
+  line-height: inherit !important;
+}

@@ -2,7 +2,8 @@
   const keep = location.hostname === 'keep.google.com';
   const host = document.createElement('div');
   // Keep hides body siblings from assistive technology while a note is open.
-  document.documentElement.append(host);
+  if(document.documentElement)document.documentElement.append(host);
+  else document.addEventListener('DOMContentLoaded',()=>document.documentElement.append(host),{once:true});
   const root = host.attachShadow({mode:'open'});
   const add = (parent, tag, text='') => {
     const el = document.createElement(tag);
@@ -31,7 +32,7 @@
   `);
   const launch = add(root,'button','♫  Songbook');
   launch.id='launch';
-  if(keep) launch.textContent='♫ Open Songbook   ⌥S';
+  if(keep) launch.textContent='♫ Open Songbook   Ctrl Shift Y';
   const panel = add(root,'dialog');
   panel.setAttribute('aria-label','Songbook');
   const bar = add(panel,'header');
@@ -56,14 +57,96 @@
   button('Fit',()=>{manual=0;layout()});
   const stats=add(bar,'output');
   button('Light',e=>{e.target.textContent=panel.classList.toggle('light')?'Dark':'Light'});
+  let screenRoot=keep?document.documentElement:host;
+  if(!screenRoot)document.addEventListener("DOMContentLoaded",()=>screenRoot=document.documentElement);
+  // Keep owns the editor node and undo stack. Only change its presentation.
+  let editing=null;
+  const tools=add(root,'div');
+  tools.popover='manual';
+  tools.style.cssText='position:fixed;inset:0 0 auto;margin:0;width:100%;box-sizing:border-box;border:0;background:#202428;color:#fff;padding:10px;text-align:center;font:14px system-ui';
+  const done=add(tools,'button','Done · Return to song');
+  add(tools,'span','   Editing the full Keep note · Keep saves changes automatically');
+  tools.onmousedown=e=>e.preventDefault();
+  function finishEdit(reopen){
+    if(!editing)return;
+    const el=editing;
+    editing=null;
+    tools.hidePopover();
+    if(el.matches(':popover-open'))el.hidePopover();
+    el.removeAttribute('popover');
+    el.removeAttribute('data-songbook-editor');
+    if(reopen && route===location.href)launch.click();
+    else if(document.fullscreenElement===screenRoot)document.exitFullscreen();
+  }
+  done.onclick=()=>finishEdit(true);
+  // Locate the first visible character by ordinal, ignoring Keep's synthetic
+  // paragraph breaks. Never write a selection or HTML back to the note.
+  function songStart(el,index){
+    const parts=splitSongs(el.innerText);
+    // Count the dividers too, including adjacent ones and repeated titles.
+    const compact=el.innerText.replace(/\s/g,'');
+    let skip=0;
+    for(let i=0;i<=index;i++){
+      if(!parts[i])return;
+      const token=parts[i].replace(/\s/g,'');
+      skip=compact.indexOf(token,skip);
+      if(skip<0)return;
+      if(i<index)skip+=token.length;
+    }
+    const walker=document.createTreeWalker(el,NodeFilter.SHOW_TEXT);
+    for(let node; (node=walker.nextNode()); ){
+      if(!node.parentElement.getClientRects().length)continue;
+      for(let i=0;i<node.length;i++){
+        if(/\s/.test(node.data[i]))continue;
+        if(skip===0)return [node,i];
+        skip--;
+      }
+    }
+  }
+  function beginEdit(){
+    if(!picker.value)return;
+    const el=editor();
+    if(!el || el.hasAttribute('popover')){stats.textContent='Reopen the note to edit';return}
+    editing=el;
+    panel.close();
+    try {
+      el.setAttribute('data-songbook-editor','');
+      el.popover='manual';
+      el.showPopover();
+      tools.showPopover();
+      el.focus({preventScroll:true});
+      if(!el.isContentEditable)el.click();
+      requestAnimationFrame(()=>{
+        if(editing!==el)return;
+        if(!el.isContentEditable){
+          finishEdit(true);
+          stats.textContent='Click inside the Keep text first, then retry';
+          return;
+        }
+        const pos=songStart(el,last);
+        if(!pos)return;
+        const range=document.createRange();
+        range.setStart(...pos);
+        range.collapse(true);
+        const selection=getSelection();
+        selection.removeAllRanges();
+        selection.addRange(range);
+        el.scrollTop+=range.getBoundingClientRect().top-el.getBoundingClientRect().top-90;
+      });
+    } catch {
+      finishEdit(true);
+      stats.textContent='Could not open the Keep editor';
+    }
+  }
+  if(keep)button('Edit song',beginEdit);
   const full=button('Full screen',async()=>{
     try {
-      if(document.fullscreenElement===host) await document.exitFullscreen();
-      else await host.requestFullscreen();
+      if(document.fullscreenElement===screenRoot) await document.exitFullscreen();
+      else await screenRoot.requestFullscreen();
     } catch {full.textContent='Use ⌃⌘F'}
   });
-  document.addEventListener('fullscreenchange',()=>full.textContent=document.fullscreenElement===host?'Window':'Full screen');
-  button(keep?'Back to Keep  ·  ⌥S':'Close',()=>panel.close());
+  document.addEventListener('fullscreenchange',()=>full.textContent=document.fullscreenElement===screenRoot?'Window':'Full screen');
+  button(keep?'Back to Keep  ·  Ctrl Shift Y':'Close',()=>panel.close());
   const view=add(panel,'main');
   const sheet=add(view,'article');
   let songs=[],manual=0,size=20,last=0,route='';
@@ -132,15 +215,20 @@
     return [...document.querySelectorAll('[role=combobox][contenteditable]')].filter(e=>e.offsetWidth && e.offsetHeight).at(-1);
   }
   function update(){
-    if(route!==location.href){route=location.href;last=0;panel.close()}
+    if(route!==location.href){finishEdit(false);route=location.href;last=0;panel.close()}
+    if(editing && !editing.isConnected)finishEdit(false);
     launch.hidden=keep && (!location.hash.includes('NOTE/') || !editor());
+  }
+  function splitSongs(raw){
+    return raw.replace(/\r/g,'').replace(/\u00a0/g,' ').replace(/^[ \t]+$/gm,'')
+      .split(/^[ \t]*[-—–_=]{3,}[ \t]*$/m).map(s=>s.trim()).filter(Boolean);
   }
   launch.onclick=()=>{
     const el=editor();
     if(!el)return;
     const raw=keep?el.innerText:el.value;
-    songs=raw.replace(/\r/g,'').replace(/\u00a0/g,' ').replace(/^[ \t]+$/gm,'')
-      .split(/^[ \t]*[-—–_=]{3,}[ \t]*$/m).map(s=>s.trim()).filter(Boolean);
+    songs=splitSongs(raw);
+    last=Math.min(last,Math.max(0,songs.length-1));
     if(!songs.length){el.focus();return}
     search.value='';
     manual=0;
@@ -151,16 +239,37 @@
   search.oninput=filter;
   picker.onchange=render;
   cols.onchange=layout;
-  panel.onclose=()=>{if(document.fullscreenElement===host)document.exitFullscreen()};
-  window.addEventListener('keydown',e=>{
-    if(keep && e.altKey && !e.metaKey && !e.ctrlKey && !e.shiftKey &&
-       e.code==='KeyS' && !e.isComposing && (panel.open || !launch.hidden)){
+  panel.onclose=()=>{if(!editing && document.fullscreenElement===screenRoot)document.exitFullscreen()};
+  // Some Mac keyboard layouts also issue a separate insertText for Option-S.
+  let suppressSharpS=false;
+  window.addEventListener('beforeinput',e=>{
+    if(suppressSharpS && e.inputType==='insertText' && e.data==='ß'){
       e.preventDefault();
       e.stopImmediatePropagation();
+    }
+  },true);
+  window.addEventListener('keyup',()=>{suppressSharpS=false},true);
+  window.addEventListener('blur',()=>{suppressSharpS=false});
+  window.addEventListener('keydown',e=>{
+    suppressSharpS=false;
+    const toggle=e.ctrlKey && e.shiftKey && !e.altKey && !e.metaKey && e.code==='KeyY';
+    const legacy=e.altKey && !e.ctrlKey && !e.shiftKey && !e.metaKey && e.code==='KeyS';
+    if(keep && !e.isComposing && (toggle || legacy) &&
+       (editing || panel.open || (location.hash.includes('NOTE/') && editor()))){
+      e.preventDefault();
+      e.stopImmediatePropagation();
+      suppressSharpS=legacy;
       if(!e.repeat){
-        if(panel.open) panel.close();
+        if(editing)finishEdit(false);
+        else if(panel.open)panel.close();
         else launch.click();
       }
+      return;
+    }
+    if(editing && e.key==='Escape' && !e.isComposing){
+      e.preventDefault();
+      e.stopImmediatePropagation();
+      finishEdit(true);
       return;
     }
     if(!panel.open)return;
