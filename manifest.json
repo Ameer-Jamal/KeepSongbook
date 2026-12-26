@@ -1,0 +1,7 @@
+{
+  "manifest_version": 3,
+  "name": "Songbook for Keep",
+  "version": "1.0.0",
+  "description": "Read the open note one song at a time in automatically fitted columns.",
+  "content_scripts": [{"matches":["https://keep.google.com/*"],"js":["reader.js"]}]
+}
